@@ -28,6 +28,10 @@
   "https://docs.langchain.com/oss/javascript/langchain/human-in-the-loop": [
     "2305:isToolApprovalInterrupt"
   ],
+  "https://docs.langchain.com/oss/javascript/langchain/messages": [
+    "2305:addNotificationMetadata",
+    "2305:getNotificationMetadata"
+  ],
   "https://docs.langchain.com/oss/javascript/langchain/middleware/built-in": [
     "2724:modelRefusalMiddleware",
     "2769:createAgent"
