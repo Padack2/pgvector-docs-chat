@@ -36,7 +36,7 @@ flowchart LR
 - **청킹**: MDX 태그를 정리한 뒤 헤딩 단위로 섹션을 나누고, 1500자 / 150자 overlap으로 분할합니다. 각 청크 앞에 `제목 > 섹션 > 하위 섹션` 경로를 붙여, 짧은 청크도 어느 문서의 어떤 내용인지 임베딩에 드러나게 했습니다.
 - **임베딩**: `gemini-embedding-001` 1536차원 ([ADR-001](docs/adr/ADR-001-embedding-model.md))
 - **증분 동기화**: DB에 저장된 청크 본문과 비교해 바뀐 페이지만 다시 임베딩합니다. 무료 티어 일일 한도(약 1,000건) 안에서 여러 날에 나눠 이어서 실행할 수 있습니다 ([ADR-002](docs/adr/ADR-002-incremental-sync.md)).
-- **자동 동기화**: GitHub Actions가 매주 월요일 crawl → chunk → embed → 문서 예시 코드 에러 목록(`source-errors.json`) 갱신 → 변경 요약을 실행합니다. 에러 목록이 바뀌면 main에 커밋해 다시 배포합니다 ([`sync-docs.yml`](.github/workflows/sync-docs.yml)). 임베딩·LLM 한도를 챗봇과 나눠 쓰므로 1회 실행당 임베딩 800청크, 요약 30페이지까지만 처리하고 나머지는 다음 실행으로 넘깁니다.
+- **자동 동기화**: GitHub Actions가 매주 월요일 crawl → chunk → embed → 문서 예시 코드 에러 목록(`source-errors.json`) 갱신 → 변경 요약을 실행합니다. 에러 목록이 바뀌면 main에 커밋해 다시 배포합니다 ([`sync-docs.yml`](.github/workflows/sync-docs.yml)). 임베딩·LLM 한도를 챗봇과 나눠 쓰므로 1회 실행당 임베딩 800청크, 요약 30페이지까지만 처리하고 나머지는 다음 실행으로 넘깁니다. 요약 호출 사이에는 분당 한도를 고려해 12초 간격을 둡니다.
 - **변경 이력과 요약**: 청크를 교체하는 트랜잭션에서 바뀐 섹션의 전/후 본문을 `doc_changes`에 함께 기록합니다. 변경 전 본문은 교체 후 사라지므로 요약 성공 여부와 무관하게 먼저 남기고, 요약은 다음 단계에서 요약이 없는 이력부터 생성합니다 ([ADR-011](docs/adr/ADR-011-doc-change-history.md)). 3만 자가 넘는 섹션도 있어 전/후 공통 부분을 덜어내고 달라진 구간만 LLM에 넘깁니다.
 - **변경 표시**: 저장된 대화를 불러올 때 답변 시점 이후에 기록된 출처 페이지의 이력을 찾아 "이후 변경됨"/"이후 삭제됨"을 표시하고, 요약이 있는 `/changes`의 해당 이력으로 연결합니다. 판정은 페이지 단위입니다.
 
@@ -106,7 +106,7 @@ flowchart TD
 
 - **평가셋** ([`scripts/eval/questions.json`](scripts/eval/questions.json)): 50문항. 한국어 36 / 영어 14, 유형은 API 이름 없이 상황만 설명하는 질문 31, API 이름 질문 12, 에러 메시지 질문 7
 - **정답 기준**: 페이지가 아니라 **섹션 단위**. 같은 페이지의 다른 섹션이 나오면 틀린 것으로 봅니다.
-- **지표**: Hit@k(상위 k개 청크에 정답 섹션이 있는 질문 비율), MRR(첫 정답 순위의 역수 평균). 챗봇은 상위 5개 청크를 답변 근거로 쓰므로 Hit@5가 핵심 지표입니다.
+- **지표**: Hit@k(상위 k개 청크에 정답 섹션이 있는 질문 비율), MRR(첫 정답 순위의 역수 평균). 측정 당시 챗봇은 상위 5개 청크를 답변 근거로 썼으므로 Hit@5를 핵심 지표로 삼았습니다. 현재는 하위 질문별 검색 결과를 병합해 최대 8청크를 사용합니다([복합 질문 평가](#복합-질문-평가)).
 
 | | 문항 | Hit@1 | Hit@3 | Hit@5 | MRR |
 |---|---:|---:|---:|---:|---:|
@@ -204,13 +204,14 @@ flowchart TD
 | `gemini-3.8-flash` 무료 티어가 하루 20요청이라 질문 몇 개면 429 | `gemini-3.5-flash` → `gemini-3.1-flash-lite` 순으로 자동 전환 ([`llm.ts`](apps/web/src/lib/llm.ts)) |
 | 모델이 에러 없이 응답을 멈춰 화면이 계속 대기 | 호출마다 시간 제한(15초/30초)을 둬 다음 모델로 전환, 실패한 모델은 1분간 건너뜀. 그래프 전체도 120초 제한 |
 | 질문을 수정해 분기하면 새 분기가 다른 분기의 메시지를 읽음 | JS `PostgresSaver`가 채널 버전을 정수로 1씩 올려 두 분기의 버전이 겹치고, `checkpoint_blobs`의 `ON CONFLICT DO NOTHING`으로 새 값이 버려지는 문제를 체크포인트 덤프로 확인. Python 구현처럼 버전에 난수 접미사를 붙이도록 `getNextVersion`을 재정의 ([`checkpointer.ts`](apps/web/src/lib/db/checkpointer.ts)) |
+| 변경 요약 중 LLM 호출 1건이 모든 모델에서 실패(503 과부하)하면 요약 단계 전체가 중단되어 이후 이력이 요약 없이 남음 | 실패한 이력은 요약을 비워 두고 다음 실행에서 다시 시도하며, 일부 실패는 Actions 경고로만 표시합니다. 호출 사이에 12초 간격을 둡니다 ([`summarize-changes.ts`](scripts/summarize-changes.ts)) |
 | 공식 문서 예시의 7.3%가 현재 패키지 타입 정의와 맞지 않음 (옛 API, 문서·타입 불일치) | 답변 코드 검증에서 자동 수정 대신, 문서에도 있는 에러는 "문서 예시도 맞지 않음"으로 구분해 안내 ([ADR-009](docs/adr/ADR-009-answer-code-verification.md)) |
 | 스트리밍 도중 실패하면 HTTP 상태 코드로 알릴 수 없음 | `error` 이벤트로 원인별 안내(한도 초과 / 시간 초과 / 기타), 마지막 답변에 재시도 버튼 |
 
 ## 기술 스택
 
 - **앱**: Next.js 14 (App Router), React, Tailwind CSS
-- **AI**: LangGraph, LangChain, Gemini (LLM: 3.8 / 3.5 Flash, 임베딩: `gemini-embedding-001`), 로컬 개발 시 Ollama
+- **AI**: LangGraph, LangChain, Gemini (LLM: 3.8 / 3.5 Flash, 3.1 Flash Lite, 임베딩: `gemini-embedding-001`), 로컬 개발 시 Ollama
 - **DB**: PostgreSQL + pgvector (Neon), HNSW 인덱스, 코사인 거리
 - **배포**: Vercel
 - **모노레포**: pnpm workspace (`apps/web`, `scripts`)
@@ -242,6 +243,7 @@ scripts/
 ├── crawl.ts / chunk.ts / embed.ts  # 데이터 파이프라인 (embed.ts: 변경 이력 기록 포함)
 ├── summarize-changes.ts            # 문서 변경 이력 요약
 ├── eval.ts, eval/questions.json    # 검색 품질 평가
+├── eval-refs.ts                    # 평가 스크립트 공용 정답 판정 (페이지#섹션 단위)
 ├── eval-clarify.ts, eval/clarify-questions.json  # 되묻기 판단 평가
 ├── eval-compound.ts, eval/compound-questions.json  # 복합 질문 평가 (--single: 단일 질문 비교)
 ├── verify-docs.ts                  # 문서 예시 코드 타입 검사 (--write: source-errors.json 생성)
@@ -309,7 +311,7 @@ pnpm dev
 | `OLLAMA_BASE_URL`, `OLLAMA_MODEL` | `LLM_PROVIDER=ollama`일 때만 사용 |
 | `EMBED_DATABASE_URL` | 쓰기 계정. `scripts/embed.ts`, `summarize-changes.ts`에서만 사용 |
 | `DATABASE_URL` | 읽기 전용 계정. 챗봇 검색·문서 변경 표시와 평가에서 사용 |
-| `CHECKPOINT_DATABASE_URL` | 대화 체크포인트 계정. `langgraph` 스키마만 쓰기 가능 |
+| `CHECKPOINT_DATABASE_URL` | 대화 체크포인트·Store(`langgraph` 스키마)와 답변 피드백(`feedback` 스키마) 계정. 문서 테이블에는 접근할 수 없습니다 |
 
 ## 문서
 
