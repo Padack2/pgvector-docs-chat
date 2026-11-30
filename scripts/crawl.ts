@@ -2,7 +2,7 @@
 import { mkdir, writeFile } from "node:fs/promises";
 
 const INDEX_URL =
-  "https://docs.langchain.com/_llms/agent-development-lifecycle/build/type-script.md";
+  "https://docs.langchain.com/_llms/agent-runtime/build/type-script.txt";
 const SECTIONS = ["langchain", "langgraph", "deepagents", "concepts"];
 const CONCURRENCY = 8;
 const OUT_DIR = new URL("../data/", import.meta.url);
@@ -23,7 +23,9 @@ async function fetchPage(url: string): Promise<Page | null> {
   return { url: url.replace(/\.md$/, ""), title, content };
 }
 
-const index = await (await fetch(INDEX_URL)).text();
+const indexRes = await fetch(INDEX_URL);
+if (!indexRes.ok) throw new Error(`${indexRes.status} ${INDEX_URL}`);
+const index = await indexRes.text();
 const urls = [
   ...new Set(
     [...index.matchAll(/\((https:\/\/docs\.langchain\.com\/oss\/javascript\/([^/)]+)\/[^)]+\.md)\)/g)]
@@ -31,6 +33,8 @@ const urls = [
       .map((m) => m[1]),
   ),
 ];
+// 목록 주소나 형식이 바뀌어 0페이지가 되면 embed가 저장된 페이지를 모두 삭제하므로 여기서 멈춘다
+if (urls.length === 0) throw new Error(`no page links in ${INDEX_URL}`);
 
 const pages: Page[] = [];
 const skipped: string[] = [];
@@ -39,6 +43,7 @@ for (let i = 0; i < urls.length; i += CONCURRENCY) {
   const results = await Promise.all(batch.map(fetchPage));
   results.forEach((p, j) => (p ? pages.push(p) : skipped.push(batch[j])));
 }
+if (pages.length === 0) throw new Error("no markdown pages fetched");
 
 await mkdir(OUT_DIR, { recursive: true });
 await writeFile(new URL("pages.json", OUT_DIR), JSON.stringify(pages, null, 2));
