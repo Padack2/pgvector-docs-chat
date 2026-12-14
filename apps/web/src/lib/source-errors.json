@@ -52,6 +52,9 @@
   "https://docs.langchain.com/oss/javascript/langchain/runtime": [
     "2551:get"
   ],
+  "https://docs.langchain.com/oss/javascript/langchain/streaming": [
+    "2339:tool_call_chunks"
+  ],
   "https://docs.langchain.com/oss/javascript/langchain/structured-output": [
     "2339:structuredResponse",
     "2724:modelRefusalMiddleware",
